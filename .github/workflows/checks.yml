@@ -1,0 +1,20 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Offline: tests use a local HTTP server and a temp DATA_DIR, never the live page or VPS.
+      - run: bash scripts/check.sh

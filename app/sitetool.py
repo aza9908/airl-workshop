@@ -3,8 +3,14 @@
 Copy the deployed workshop page and prepare it for the VPS. Stdlib only.
 
   sitetool.py mirror --source https://airl-workshop.web.app --out DIR
+          [--previous OLD/.mirror.json] [--max-drop 0.2]
       Downloads index.html and every file it references (JS, CSS, fonts,
-      images, icons, og-image) into DIR, keeping paths.
+      images, icons, og-image) into DIR, keeping paths. Exits non-zero, without
+      writing DIR/.mirror.json, when a referenced file (anything with an
+      extension other than .html) cannot be downloaded, or when the page has
+      far fewer files than the --previous copy (more than --max-drop fewer
+      files, or less than half the bytes), so a broken copy never replaces a
+      good one. --max-drop 1 turns the size check off.
 
   sitetool.py build --mirror DIR --out DIR2 --base-url https://example.kz --source URL
           [--whatsapp NUM] [--api-url URL] [--base-path /sub/path/] [--overlay DIR]
@@ -42,6 +48,12 @@ EXTRA = ("/favicon.png", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png"
          "/manifest.webmanifest", "/site.webmanifest")
 MAX_FILES = 500
 MAX_BYTES = 80 * 1024 * 1024
+OPTIONAL_EXT = ("", ".html", ".htm")  # links to other pages may be missing; files may not
+
+
+def required(path):
+    """A file the page needs (script, style, font, image), not a link to another page."""
+    return path not in EXTRA and posixpath.splitext(path)[1].lower() not in OPTIONAL_EXT
 
 
 def fetch(url):
@@ -85,7 +97,7 @@ def safe_local(root, path):
     return full
 
 
-def mirror(source, out):
+def mirror(source, out, previous=None, max_drop=0.2):
     source = source.rstrip("/")
     origin = urllib.parse.urlsplit(source)
     os.makedirs(out, exist_ok=True)
@@ -101,6 +113,7 @@ def mirror(source, out):
     todo = [("/", r) for r in refs_html(body.decode("utf-8", "replace"))]
     todo += [("/", p) for p in EXTRA]
     seen = set(["/", "/index.html"])
+    failed = []
     while todo:
         base, ref = todo.pop(0)
         ref = ref.strip()
@@ -122,7 +135,9 @@ def mirror(source, out):
         code, ctype, data = fetch("%s://%s%s" % (u.scheme, u.netloc, path))
         is_html = "text/html" in ctype.lower()
         if code != 200 or (is_html and not path.endswith((".html", ".htm"))):
-            if path not in EXTRA:
+            if required(path):
+                failed.append("%s (HTTP %s%s)" % (path, code, ", got an HTML page" if code == 200 else ""))
+            elif path not in EXTRA:
                 print("  skip %s (HTTP %s)" % (path, code), file=sys.stderr)
             continue
         os.makedirs(os.path.dirname(local), exist_ok=True)
@@ -139,9 +154,30 @@ def mirror(source, out):
             todo += [("/", r) for r in refs_js(text)]
         elif path.endswith((".html", ".htm", ".webmanifest", ".svg")):
             todo += [(path, r) for r in refs_html(text)]
+    if failed:
+        sys.exit("ERROR: %d file(s) the page needs could not be downloaded, the copy is incomplete:\n  %s"
+                 % (len(failed), "\n  ".join(failed)))
+    check_shrink(previous, len(saved), total, max_drop)
     with open(os.path.join(out, ".mirror.json"), "w") as f:
         json.dump({"source": source, "files": saved, "bytes": total}, f, indent=1, sort_keys=True)
     print(json.dumps({"files": len(saved), "bytes": total}))
+
+
+def check_shrink(previous, n_files, n_bytes, max_drop):
+    """Stop when the new copy is much smaller than the previous one (.mirror.json)."""
+    if not previous or not os.path.exists(previous):
+        return
+    with open(previous, encoding="utf-8") as f:
+        old = json.load(f)
+    old_files, old_bytes = len(old.get("files", {})), int(old.get("bytes", 0))
+    if old_files and n_files < old_files * (1 - max_drop):
+        sys.exit("ERROR: the page now has %d files, the previous copy had %d (more than %d%% fewer). "
+                 "If the page really shrank, run again with a larger --max-drop."
+                 % (n_files, old_files, round(max_drop * 100)))
+    min_share = min(0.5, 1 - max_drop)
+    if old_bytes and n_bytes < old_bytes * min_share:
+        sys.exit("ERROR: the page is now %d bytes, the previous copy was %d (less than %d%%)."
+                 % (n_bytes, old_bytes, round(min_share * 100)))
 
 
 NOT_FOUND = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
@@ -314,6 +350,10 @@ def main():
     m = sub.add_parser("mirror")
     m.add_argument("--source", required=True)
     m.add_argument("--out", required=True)
+    m.add_argument("--previous", default=None,
+                   help=".mirror.json of the current copy; stop if the new one is much smaller")
+    m.add_argument("--max-drop", type=float, default=0.2,
+                   help="allowed share of files that may disappear vs --previous (default 0.2)")
     b = sub.add_parser("build")
     b.add_argument("--mirror", required=True)
     b.add_argument("--out", required=True)
@@ -325,7 +365,7 @@ def main():
     b.add_argument("--overlay", default=None, help="folder with higher-quality files to swap in")
     a = ap.parse_args()
     if a.cmd == "mirror":
-        mirror(a.source, a.out)
+        mirror(a.source, a.out, a.previous, a.max_drop)
     else:
         build(a.mirror, a.out, a.base_url, a.source, a.whatsapp, a.api_url, a.base_path, a.overlay)
 
