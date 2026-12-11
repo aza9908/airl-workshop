@@ -146,7 +146,8 @@ if [ -n "$FROM_DIR" ]; then
 elif [ ! -f "$MIRROR/index.html" ] || [ "$REFRESH" = 1 ]; then
   info "Copying the page from $SOURCE"
   rm -rf "$MIRROR.new"
-  STATS="$("$PY" "$BASE/app/sitetool.py" mirror --source "$SOURCE" --out "$MIRROR.new")"
+  STATS="$("$PY" "$BASE/app/sitetool.py" mirror --source "$SOURCE" --out "$MIRROR.new" \
+    --previous "$MIRROR/.mirror.json")"
   swap_dir "$MIRROR.new" "$MIRROR"
   ok "Page copied: $STATS"
 else
