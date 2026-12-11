@@ -121,3 +121,15 @@ systemctl restart airl-workshop
 `.github/workflows/mirror-site.yml` скачивает страницу с airl-workshop.web.app в `site/` и
 коммитит изменения. Запускается при изменении самого workflow или `app/sitetool.py`, а
 также вручную: вкладка Actions → «Copy live page into site/» → Run workflow.
+
+Если какой-то файл страницы (скрипт, стиль, шрифт, картинка) не скачался или файлов стало
+заметно меньше, чем в `site/.mirror.json` (больше чем на 20%), копирование останавливается
+с ошибкой и `site/` не меняется. Если страница действительно стала меньше, запустите
+workflow вручную с полем `max_drop` побольше (`1` отключает эту проверку). Так же ведёт
+себя `bash install.sh --refresh-site` на сервере: при ошибке остаётся прежняя копия.
+
+## Проверки перед коммитом
+
+`bash scripts/check.sh`: синтаксис, `install.sh` собран из актуальных файлов (`python3 build.py --check`),
+тесты бэкенда заявок и `sitetool.py`. Всё работает без сети, с временной базой и локальным
+сервером. Тот же скрипт запускает CI (`.github/workflows/checks.yml`) на каждый pull request.
